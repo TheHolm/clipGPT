@@ -80,8 +80,9 @@ should pass before merging anything touching the macOS backend.
 - `scripts/` - CI tooling: FreeBSD packaging (`fetch-freebsd-deps.py`,
   `build-freebsd-pkg.py`, `ci-freebsd.sh`), download verification
   (`verify-freebsd-dist.sh`, `fetch-verified.sh`), a release-tag format
-  guard (`check-release-tag.sh`), and release-notes extraction
-  (`extract-release-notes.sh`). The Linux `.deb` uses `cargo-deb` directly
+  guard (`check-release-tag.sh`), release-notes extraction
+  (`extract-release-notes.sh`), and the weekly advisory check's issue
+  updater (`advisory-issue.py`). The Linux `.deb` uses `cargo-deb` directly
   instead (see `[package.metadata.deb]` in `Cargo.toml`); it installs to
   `/usr/bin` and `/usr/share`, never `/usr/local` (Debian Policy 9.1.2,
   same on Ubuntu), while the FreeBSD `.pkg` uses `/usr/local` as FreeBSD
@@ -109,15 +110,24 @@ should pass before merging anything touching the macOS backend.
   `CI_WORKSPACE` becomes an empty string (this broke v0.7.2). Use
   unbraced `$VAR` in `commands:` instead, or `$${VAR}` to escape it.
   `tests/packaging.rs` enforces this
-- `.cargo/audit.toml` - tells `cargo audit` to check for yanked crates
-  from cargo's own local index cache instead of downloading each locked
-  crate's entry itself (slow, prone to timing out); run `cargo fetch
-  --locked` (or any build) first so that cache is current. Ignored by
-  cargo itself. `cargo audit` itself runs once, in its own `audit` step
-  in `.woodpecker/release.yaml`, before either build lane: it scans
-  `Cargo.lock`, which already lists every target's dependencies
-  regardless of which one a given step builds, so one run covers all of
-  them
+- `deny.toml` - cargo-deny configuration: security advisories, yanked
+  crates, allowed licences, wildcard requirements and crates.io-only
+  sources, for every target a release builds (`[graph] targets`, kept in
+  step with the release pipeline by `tests/ci_scripts.rs`). `cargo deny
+  check` runs once, in its own `audit` step in `.woodpecker/release.yaml`,
+  before either build lane, so one run covers every target
+- `.github/workflows/advisories.yml` - weekly `cargo deny check
+  advisories` on the GitHub mirror only (Woodpecker ignores `.github/`),
+  plus on `master` pushes touching `Cargo.lock`/`deny.toml`. Keeps one
+  GitHub issue labelled `cargo-deny` in step with the findings
+  (`scripts/advisory-issue.py`, from TheHolm/md_viewer), so an advisory
+  published after a merge is found before the next release tag fails on
+  it. It must never push code or open pull requests (the Gitea push
+  mirror overwrites GitHub), uses no `uses:` actions, and only
+  `GITHUB_TOKEN` with `contents: read`/`issues: write`; its image and
+  pinned cargo-deny version must match the release `audit` step's
+  (cargo-deny 0.21.0 is the newest that builds on Rust 1.92). All of this
+  is enforced by `tests/ci_scripts.rs`
 - `RELEASE_NOTES.md` - detailed, user-facing history of tagged releases
 - `AGENTS.md` - this file
 - `LICENSE` - GNU Affero GPL v3 or later (`AGPL-3.0-or-later`)

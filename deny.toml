@@ -1,0 +1,53 @@
+# cargo-deny configuration (https://embarkstudios.github.io/cargo-deny/),
+# checked by the release pipeline's `audit` step (`cargo deny check`) before
+# any package is built, and weekly on the GitHub mirror (`cargo deny check
+# advisories`, .github/workflows/advisories.yml). It fails the release on a
+# dependency with a security advisory, a yanked crate, a licence that cannot
+# be combined with the AGPL, or a crate from outside crates.io.
+
+[graph]
+# Every target a release builds or checks (see .woodpecker/release.yaml and
+# AGENTS.md "Target platforms"); a dependency only one of them pulls in is
+# checked too. tests/ci_scripts.rs keeps this list in step with release.yaml.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-freebsd",
+    "x86_64-pc-windows-gnu",
+    "aarch64-pc-windows-gnullvm",
+    "aarch64-apple-darwin",
+]
+
+[advisories]
+version = 2
+yanked = "deny"
+# Unmaintained crates are reported but do not fail a release on their own;
+# a vulnerability advisory always does.
+unmaintained = "none"
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = [
+    "0BSD",
+    "AGPL-3.0-or-later",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

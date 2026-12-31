@@ -8,8 +8,9 @@
 #
 # This pipeline deliberately mirrors TheHolm/dak's own release.yaml wherever
 # it applies here too (same base images/Rust version, same download
-# verification, same cargo audit/lintian/SHA256SUMS conventions) - the two
-# differ only where clipGPT's actual targets differ from dak's: dak only
+# verification, same lintian/SHA256SUMS conventions; the dependency check
+# is cargo-deny, as in TheHolm/md_viewer) - the two differ only where
+# clipGPT's actual targets differ from dak's: dak only
 # ships Linux+FreeBSD; clipGPT also ships Windows and additionally
 # cross-builds aarch64 Linux .debs (dak only builds its native amd64).
 #
@@ -82,14 +83,15 @@ when:
 #          -> lane B: build-ci-tools -> linux-amd64-trixie -> linux-arm64-trixie
 #                      -> linux-amd64-ubuntu2604 -> linux-arm64-ubuntu2604
 #
-# audit runs once, before both lanes, instead of inside one of the .deb
-# steps: it scans Cargo.lock, which lists every target's dependencies
-# (Windows-only clipboard-win, macOS-only objc2-app-kit, Linux/FreeBSD-only
-# wl-clipboard-rs and x11rb) regardless of which one a given step builds,
-# so one run already covers all of them. Both lanes depend on it directly
-# instead of on each other, so a vulnerable lockfile fails before either
-# lane's slow builds (FreeBSD, the four .debs) start, rather than only
-# after lane A happens to finish.
+# audit (`cargo deny check`, see deny.toml) runs once, before both lanes,
+# instead of inside one of the .deb steps: it checks the dependency graph
+# of every target deny.toml lists (Windows-only clipboard-win, macOS-only
+# objc2-app-kit, Linux/FreeBSD-only wl-clipboard-rs and x11rb) regardless
+# of which one a given step builds, so one run already covers all of
+# them. Both lanes depend on it directly instead of on each other, so a
+# failing dependency check stops the release before either lane's slow
+# builds (FreeBSD, the four .debs) start, rather than only after lane A
+# happens to finish.
 #
 # audit's `cargo fetch --locked` also fills a crate cache
 # ($CI_WORKSPACE/.cargo-home) shared read-only by every build step below
@@ -139,23 +141,26 @@ steps:
       - sh scripts/check-release-tag.sh "$CI_COMMIT_TAG"
       - export CARGO_HOME="$CI_WORKSPACE/.cargo-home"
       - rm -rf "$CARGO_HOME"
-      - cargo install cargo-audit --locked --version 0.22.2 --root /tmp/audit-tools
-      # Fails the release when a dependency in Cargo.lock has a published
-      # advisory, or is yanked. Every build below uses --locked, so what
-      # is built is exactly the Cargo.lock audited here: a lock file that
-      # cargo would have to update fails the build instead of being
-      # silently changed. This also downloads and unpacks every crate
-      # Cargo.lock lists, for every target, into CARGO_HOME above, which
-      # every build step below reads from instead of downloading again
-      # (see the lane-diagram comment). .cargo/audit.toml tells
-      # cargo-audit to read cargo's own index cache instead of
-      # re-downloading each of the ~280 locked crates' index entries
-      # itself for the yanked check, which has a hard-coded 10 s timeout
-      # per crate with no way to raise it and timed out on most of them
-      # here every time (https://github.com/RustSec/rustsec,
-      # rustsec::cached_index::REQUEST_TIMEOUT).
+      # Installed outside CARGO_HOME, so the tool's own build dependencies
+      # never land in the crate cache the build steps below share. The
+      # same pinned version runs weekly on the GitHub mirror
+      # (.github/workflows/advisories.yml; tests/ci_scripts.rs keeps the
+      # image and version of the two in step). 0.21.0 is the newest
+      # cargo-deny that builds on this image's Rust 1.92: 0.22.x needs
+      # rustc 1.95. Raise both together with the image.
+      - cargo install cargo-deny --locked --version 0.21.0 --root /tmp/deny-tools
+      # Downloads and unpacks every crate Cargo.lock lists, for every
+      # target, into CARGO_HOME above, which every build step below reads
+      # from instead of downloading again (see the lane-diagram comment).
+      # Every build below uses --locked, so what is built is exactly the
+      # Cargo.lock checked here: a lock file that cargo would have to
+      # update fails the build instead of being silently changed.
       - cargo fetch --locked
-      - /tmp/audit-tools/bin/cargo-audit audit
+      # Fails the release on any dependency (for every target deny.toml
+      # lists) with a security advisory, a yanked crate, a licence not
+      # allowed by deny.toml, a crate from outside crates.io, or a
+      # wildcard version requirement - see deny.toml.
+      - /tmp/deny-tools/bin/cargo-deny check
 
   - name: build-freebsd-pkg
     image: rust:1.92-trixie
@@ -249,7 +254,7 @@ steps:
       - export CARGO_HOME="$CI_WORKSPACE/.cargo-home"
       - apt-get update && apt-get install -y --no-install-recommends libasound2-dev libssl-dev pkg-config lintian
       - export PATH="$CI_WORKSPACE/.ci-tools/bin:$PATH"
-      # cargo-audit already ran once, on Cargo.lock, in the audit step
+      # cargo-deny already ran once, for every target, in the audit step
       # (see the lane diagram above) - not repeated per .deb target. Its
       # cargo fetch already downloaded everything --locked needs here
       # too, into the shared CARGO_HOME above; CARGO_NET_OFFLINE makes a

@@ -390,18 +390,17 @@ xvfb-run -a cargo test -- --ignored
 The `tests/cli_dispatch.rs` integration tests (`--help`, `--list-profiles`,
 `--show-profile`, ...) need no display and run with plain `cargo test`.
 
-To check for security advisories against dependencies:
+To check dependencies the way a release does (security advisories,
+yanked crates, licences and sources, see `deny.toml`):
 
 ```
-cargo install cargo-audit
-cargo fetch --locked
-cargo audit
+cargo install cargo-deny --version 0.21.0 --locked
+cargo deny check
 ```
 
-`cargo fetch` first makes sure cargo's own local copy of the crates.io
-index is current; `.cargo/audit.toml` tells `cargo audit` to check
-whether any locked crate was yanked using that local copy, instead of
-downloading each crate's entry itself (slow, and prone to timing out).
+The same advisory check also runs weekly on the GitHub mirror
+(`.github/workflows/advisories.yml`) and keeps a GitHub issue labelled
+`cargo-deny` open while it finds anything.
 
 ### Docker (build environment only)
 
