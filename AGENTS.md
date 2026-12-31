@@ -103,7 +103,12 @@ should pass before merging anything touching the macOS backend.
   crates again; the two Ubuntu `.deb` steps additionally share one Rust
   toolchain install (`$CI_WORKSPACE/.rustup-ubuntu`). Both are wiped at
   the start of the step that fills them, so every release starts from
-  nothing cached
+  nothing cached. Never write a braced `${VAR}` anywhere in this file
+  (comments included): Woodpecker substitutes those at compile time,
+  before any container starts, and a runtime-only variable such as
+  `CI_WORKSPACE` becomes an empty string (this broke v0.7.2). Use
+  unbraced `$VAR` in `commands:` instead, or `$${VAR}` to escape it.
+  `tests/packaging.rs` enforces this
 - `.cargo/audit.toml` - tells `cargo audit` to check for yanked crates
   from cargo's own local index cache instead of downloading each locked
   crate's entry itself (slow, prone to timing out); run `cargo fetch

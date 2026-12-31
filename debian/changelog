@@ -1,3 +1,15 @@
+clip-gpt (0.7.3-1) unstable; urgency=medium
+
+  * Security: update dependencies with published RustSec advisories
+    (serde_json, url, tokio, rustix, futures-util) and replace yanked
+    crate versions (serde, pin-project-lite, clipboard-win). No change to
+    the program's own behaviour.
+  * Fix the release pipeline's shared crate cache, which broke every
+    offline build step in 0.7.2. See RELEASE_NOTES.md in the source
+    tarball.
+
+ -- TheHolm <16282750+TheHolm@users.noreply.github.com>  Thu, 31 Dec 2026 02:18:41 +0000
+
 clip-gpt (0.7.2-1) unstable; urgency=medium
 
   * No change to this package or the program itself: this release only

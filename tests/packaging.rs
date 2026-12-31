@@ -7,7 +7,8 @@
 //! once already (a bare "TheHolm" maintainer, no changelog file at all,
 //! and a `section = "utility"` that doesn't exist); this file exists so
 //! the next edit to either file gets caught here instead of at release
-//! time.
+//! time. It also guards `.woodpecker/release.yaml` against Woodpecker's
+//! compile-time `${VAR}` substitution (see the last test).
 
 use std::fs;
 use std::path::Path;
@@ -214,4 +215,53 @@ fn changelog_distribution_is_reasonable() {
         .map(str::trim)
         .unwrap_or_else(|| panic!("can't parse distribution out of {first_line:?}"));
     assert_ne!(distribution.to_ascii_lowercase(), "unreleased");
+}
+
+/// Returns every 1-based line number in `text` holding a `${` that
+/// Woodpecker's compile-time pre-processor would substitute, i.e. one not
+/// escaped as `$${`.
+fn unescaped_braced_vars(text: &str) -> Vec<usize> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            let bytes = line.as_bytes();
+            (0..bytes.len().saturating_sub(1)).any(|i| {
+                bytes[i] == b'$' && bytes[i + 1] == b'{' && (i == 0 || bytes[i - 1] != b'$')
+            })
+        })
+        .map(|(n, _)| n + 1)
+        .collect()
+}
+
+/// `.woodpecker/release.yaml` must not contain an unescaped `${VAR}`
+/// anywhere (comments included). Woodpecker substitutes every one of
+/// them when it compiles the pipeline, before any container runs, and a
+/// runtime-only variable such as CI_WORKSPACE becomes an empty string
+/// there: v0.7.2's `CARGO_HOME: ${CI_WORKSPACE}/.cargo-home` turned into
+/// `/.cargo-home`, outside the shared workspace, so every offline build
+/// step failed to find any crate. Use an unbraced `$VAR` inside
+/// `commands:` instead (left for the step's shell to expand).
+#[test]
+fn release_pipeline_has_no_compile_time_substitutions() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".woodpecker/release.yaml");
+    let yaml = fs::read_to_string(&path).expect(".woodpecker/release.yaml must exist");
+    assert_eq!(
+        unescaped_braced_vars(&yaml),
+        Vec::<usize>::new(),
+        "unescaped ${{...}} on these lines of {path:?}"
+    );
+}
+
+/// The checker itself: finds a braced variable at the start of a line or
+/// mid-line, and ignores `$${...}` escapes and unbraced `$VAR`.
+#[test]
+fn unescaped_braced_vars_detection() {
+    assert_eq!(
+        unescaped_braced_vars("a\n  CARGO_HOME: ${CI_WORKSPACE}/x\n${X}\n"),
+        vec![2, 3]
+    );
+    assert_eq!(
+        unescaped_braced_vars("export P=\"$CI_WORKSPACE/x:$PATH\"\n$${PATH}\n$\n"),
+        Vec::<usize>::new()
+    );
 }
