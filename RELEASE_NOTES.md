@@ -3,6 +3,58 @@
 This file lists user-facing changes for each tagged release. See `AGENTS.md`
 for the versioning and tagging convention.
 
+## v0.7.3 - Dependency security updates, release pipeline fix
+
+No change to how the program behaves.
+
+- **Security:** updated dependencies with published RustSec advisories.
+  Three serde_json advisories (RUSTSEC-2026-0649, -0650, -0659: JSON
+  parsing can overflow the stack on untrusted input, `RawValue` from a
+  map skips validation, non-UTF-8 error text) and one for url
+  (RUSTSEC-2026-0592, stack overflow in `Url::origin()`) made
+  `cargo audit` fail every release. Also fixed: two tokio soundness
+  advisories (RUSTSEC-2025-0023, RUSTSEC-2026-0386), one for rustix
+  (RUSTSEC-2026-0486), and the unmaintained pin-utils (RUSTSEC-2026-0441,
+  no longer a dependency at all). Yanked versions of serde, serde_core,
+  serde_derive, pin-project-lite and clipboard-win were replaced with
+  current ones. `cargo audit` now reports nothing, warnings included.
+- **Release pipeline:** v0.7.2 could not be released. Every offline build
+  step failed with `no matching package named ... found`, starting with
+  FreeBSD. Now fixed.
+
+Details:
+
+- `Cargo.lock` only (every update is semver-compatible, no `Cargo.toml`
+  requirement changed): serde_json 1.0.139 -> 1.0.157 (adds its new
+  `zmij` dependency), url 2.5.4 -> 2.5.9 (with idna 1.0.3 -> 1.1.0,
+  form_urlencoded 1.2.1 -> 1.2.3, percent-encoding 2.3.1 -> 2.3.2),
+  tokio 1.43.0 -> 1.55.1 (with mio 1.2.4 -> 1.2.6, still at least the
+  1.2.4 FreeBSD needs; drops socket2 0.5 and the backtrace/addr2line/
+  gimli/object/rustc-demangle chain), rustix 1.1.5 -> 1.1.6, the
+  futures-* crates 0.3.31 -> 0.3.34 (drops pin-utils), pin-project-lite
+  0.2.16 -> 0.2.19, serde/serde_core/serde_derive 1.0.229 -> 1.0.230,
+  clipboard-win 5.4.1 -> 5.5.1.
+- Pipeline cause: v0.7.2 set `CARGO_HOME: ${CI_WORKSPACE}/.cargo-home`
+  (and `RUSTUP_HOME` likewise for the Ubuntu steps) under each step's
+  `environment:`. Woodpecker substitutes every braced variable in the
+  pipeline file at compile time, before any container starts.
+  `CI_WORKSPACE` is only set at runtime, so it became an empty string.
+  `CARGO_HOME` was therefore `/.cargo-home`, inside each step's own
+  container instead of the shared workspace. The audit step filled a
+  cache that was then thrown away, and every `CARGO_NET_OFFLINE` build
+  after it started with an empty one.
+- Fix: each step now runs `export CARGO_HOME="$CI_WORKSPACE/.cargo-home"`
+  (and `RUSTUP_HOME`) in its `commands:`. The variable is unbraced there,
+  so Woodpecker leaves it alone and the shell expands it at runtime, the
+  same way the existing `.ci-tools` `PATH` export already worked.
+- New test `release_pipeline_has_no_compile_time_substitutions` in
+  `tests/packaging.rs` fails if any unescaped `${...}` appears anywhere
+  in `.woodpecker/release.yaml`, comments included.
+- Verified by running the pipeline with `woodpecker-cli exec` (Docker
+  backend, tag event) on a throwaway Debian VM. The v0.7.2 pipeline
+  reproduced the CI failure exactly. The fixed one ran every build step
+  to completion (all but the GitHub publish step).
+
 ## v0.7.2 - Release pipeline fixes
 
 No change to the program or its packages; this release only fixes the

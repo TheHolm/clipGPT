@@ -112,6 +112,19 @@ when:
 # keeps normal cargo network access too, since cargo-deb isn't itself
 # pinned in this project's Cargo.lock for audit's fetch to have covered.
 #
+# Both paths are exported in each step's commands (unbraced
+# `$CI_WORKSPACE`), never set under `environment:` with the variable in
+# braces: Woodpecker pre-processes every braced variable in this file
+# (comments included) at compile time, and CI_WORKSPACE is a
+# runtime-only variable, so in braces it silently became an empty string
+# (and `environment:` itself never expands variables at runtime). That
+# made CARGO_HOME `/.cargo-home` - inside each step's own container
+# instead of the shared workspace - so the audit step's fetch was thrown
+# away and every offline build after it failed with "no matching package
+# named ... found". Unbraced `$VAR` is left alone by the pre-processor
+# and expanded by the step's shell instead. tests/packaging.rs fails if
+# any unescaped braced variable comes back anywhere in this file.
+#
 # Both caches are wiped at the very start of the steps that fill them, so
 # every release starts from nothing cached, the same rule .ci-tools
 # already follows.
@@ -122,10 +135,9 @@ steps:
   - name: audit
     image: rust:1.92-trixie
     depends_on: []
-    environment:
-      CARGO_HOME: ${CI_WORKSPACE}/.cargo-home
     commands:
       - sh scripts/check-release-tag.sh "$CI_COMMIT_TAG"
+      - export CARGO_HOME="$CI_WORKSPACE/.cargo-home"
       - rm -rf "$CARGO_HOME"
       - cargo install cargo-audit --locked --version 0.22.2 --root /tmp/audit-tools
       # Fails the release when a dependency in Cargo.lock has a published
@@ -149,13 +161,13 @@ steps:
     image: rust:1.92-trixie
     depends_on: [audit]
     environment:
-      CARGO_HOME: ${CI_WORKSPACE}/.cargo-home
       CARGO_NET_OFFLINE: "true"
       PKG_CONFIG_ALLOW_CROSS: "1"
       PKG_CONFIG_SYSROOT_DIR: /opt/freebsd-sysroot
       PKG_CONFIG_LIBDIR: /opt/freebsd-sysroot/usr/local/libdata/pkgconfig:/opt/freebsd-sysroot/usr/local/lib/pkgconfig
     commands:
       - sh scripts/check-release-tag.sh "$CI_COMMIT_TAG"
+      - export CARGO_HOME="$CI_WORKSPACE/.cargo-home"
       # File modes are not trusted: a clone/mirror can arrive with the
       # executable bit stripped.
       - chmod +x scripts/*.sh scripts/*.py
@@ -219,10 +231,9 @@ steps:
   - name: build-ci-tools
     image: rust:1.92-trixie
     depends_on: [audit]
-    environment:
-      CARGO_HOME: ${CI_WORKSPACE}/.cargo-home
     commands:
       - sh scripts/check-release-tag.sh "$CI_COMMIT_TAG"
+      - export CARGO_HOME="$CI_WORKSPACE/.cargo-home"
       - rm -rf .ci-tools
       - cargo install cargo-deb --locked --version 3.8.0 --root .ci-tools
       - .ci-tools/bin/cargo-deb --version
@@ -232,10 +243,10 @@ steps:
     depends_on: [build-ci-tools]
     environment:
       CARGO_TARGET_DIR: target/linux-amd64-trixie
-      CARGO_HOME: ${CI_WORKSPACE}/.cargo-home
       CARGO_NET_OFFLINE: "true"
     commands:
       - sh scripts/check-release-tag.sh "$CI_COMMIT_TAG"
+      - export CARGO_HOME="$CI_WORKSPACE/.cargo-home"
       - apt-get update && apt-get install -y --no-install-recommends libasound2-dev libssl-dev pkg-config lintian
       - export PATH="$CI_WORKSPACE/.ci-tools/bin:$PATH"
       # cargo-audit already ran once, on Cargo.lock, in the audit step
@@ -267,10 +278,10 @@ steps:
     depends_on: [build-linux-amd64-trixie]
     environment:
       CARGO_TARGET_DIR: target/linux-arm64-trixie
-      CARGO_HOME: ${CI_WORKSPACE}/.cargo-home
       CARGO_NET_OFFLINE: "true"
     commands:
       - sh scripts/check-release-tag.sh "$CI_COMMIT_TAG"
+      - export CARGO_HOME="$CI_WORKSPACE/.cargo-home"
       - dpkg --add-architecture arm64
       - apt-get update && apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross libasound2-dev:arm64 libssl-dev:arm64 pkg-config lintian
       - rustup target add aarch64-unknown-linux-gnu
@@ -296,8 +307,9 @@ steps:
   # (confirmed: ~0.3s instead of ~60s, downloading only a small manifest
   # checksum) and only needs to add its own target's rust-std component.
   # CARGO_HOME, pointed at the same directory cargo fetch --locked filled
-  # in the audit step, is set before rustup-init runs (not after, unlike
-  # the rust:1.92-trixie steps above) so rustup-init installs its cargo/
+  # in the audit step, is exported before rustup-init runs (these images,
+  # unlike rust:1.92-trixie, have no cargo of their own) so rustup-init
+  # installs its cargo/
   # rustc shims directly into it instead of this container's own $HOME -
   # confirmed to work and be where rustup-init itself then points the
   # ". ... /env" instruction it prints. CARGO_NET_OFFLINE is set the same
@@ -307,10 +319,10 @@ steps:
     depends_on: [build-linux-arm64-trixie]
     environment:
       CARGO_TARGET_DIR: target/linux-amd64-ubuntu2604
-      RUSTUP_HOME: ${CI_WORKSPACE}/.rustup-ubuntu
-      CARGO_HOME: ${CI_WORKSPACE}/.cargo-home
     commands:
       - sh scripts/check-release-tag.sh "$CI_COMMIT_TAG"
+      - export RUSTUP_HOME="$CI_WORKSPACE/.rustup-ubuntu"
+      - export CARGO_HOME="$CI_WORKSPACE/.cargo-home"
       - rm -rf "$RUSTUP_HOME"
       - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates build-essential libasound2-dev libssl-dev pkg-config lintian
       # rustup-init checked against the SHA-256 published next to it, instead of
@@ -337,10 +349,10 @@ steps:
     depends_on: [build-linux-amd64-ubuntu2604]
     environment:
       CARGO_TARGET_DIR: target/linux-arm64-ubuntu2604
-      RUSTUP_HOME: ${CI_WORKSPACE}/.rustup-ubuntu
-      CARGO_HOME: ${CI_WORKSPACE}/.cargo-home
     commands:
       - sh scripts/check-release-tag.sh "$CI_COMMIT_TAG"
+      - export RUSTUP_HOME="$CI_WORKSPACE/.rustup-ubuntu"
+      - export CARGO_HOME="$CI_WORKSPACE/.cargo-home"
       - dpkg --add-architecture arm64
       - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates build-essential gcc-aarch64-linux-gnu libc6-dev-arm64-cross libasound2-dev:arm64 libssl-dev:arm64 pkg-config lintian
       - sh scripts/fetch-verified.sh https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init /tmp/rustup-init
@@ -366,10 +378,10 @@ steps:
     image: rust:1.92-trixie
     depends_on: [build-freebsd-pkg]
     environment:
-      CARGO_HOME: ${CI_WORKSPACE}/.cargo-home
       CARGO_NET_OFFLINE: "true"
     commands:
       - sh scripts/check-release-tag.sh "$CI_COMMIT_TAG"
+      - export CARGO_HOME="$CI_WORKSPACE/.cargo-home"
       - apt-get update && apt-get install -y --no-install-recommends mingw-w64
       # mingw-w64's win32/posix gcc variants need an explicit
       # update-alternatives pass or the package is left half-configured.
@@ -384,10 +396,10 @@ steps:
     image: rust:1.92-trixie
     depends_on: [build-windows-amd64]
     environment:
-      CARGO_HOME: ${CI_WORKSPACE}/.cargo-home
       CARGO_NET_OFFLINE: "true"
     commands:
       - sh scripts/check-release-tag.sh "$CI_COMMIT_TAG"
+      - export CARGO_HOME="$CI_WORKSPACE/.cargo-home"
       # Classic GNU mingw-w64 has no ARM64 Windows support at all - only the
       # LLVM-based mingw (llvm-mingw) does, targeting the gnullvm ABI
       # (aarch64-pc-windows-gnullvm, NOT aarch64-pc-windows-gnu, which is not
